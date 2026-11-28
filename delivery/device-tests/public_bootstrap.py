@@ -143,7 +143,9 @@ def main():
     release = json.loads(base64.b64decode(json.loads(envelope)['body']))
     assert release['shellContractId'] == policy['contractId'], 'Build a matching empty-policy VPK'
     sdk = int(adb('shell', 'getprop', 'ro.build.version.sdk').strip())
-    abis = adb('shell', 'getprop', 'ro.product.cpu.abilist64').strip().split(',')
+    # The shell requests with its process bitness: 64-bit ABIs, or the 32-bit ones on a 32-bit-only image.
+    abis = (adb('shell', 'getprop', 'ro.product.cpu.abilist64').strip()
+            or adb('shell', 'getprop', 'ro.product.cpu.abilist32').strip()).split(',')
     assert sdk in (30, 36), sdk
     now = int(time.time())
     head = dict(version=1, applicationId=APP, shellContractId=policy['contractId'], channel='stable',

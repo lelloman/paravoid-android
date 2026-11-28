@@ -24,8 +24,25 @@ def run(root, serial, app, archive, catalog, query, head, server, adb, ui, tap):
         signature = key.sign(('paravoid/v1/' + role + '\n').encode() + body, padding.PKCS1v15(), hashes.SHA256())
         return json.dumps(dict(keyId=role, body=base64.b64encode(body).decode(), signature=base64.b64encode(signature).decode())).encode()
 
+    def scrolled(down):
+        # The previous-versions card sits below the fold on phones and TVs; the status card is at the top.
+        import re
+        import xml.etree.ElementTree as ET
+        bounds = [list(map(int, re.findall(r'\d+', n.attrib['bounds']))) for n in ET.fromstring(ui()).iter('node')]
+        width = max(b[2] for b in bounds); height = max(b[3] for b in bounds)
+        start, end = (height * 3 // 4, height // 4) if down else (height // 4, height * 3 // 4)
+        for _ in range(3):
+            adb('shell', 'input', 'swipe', str(width // 2), str(start), str(width // 2), str(end), '250')
+        return ui()
+
+    def bottom():
+        return scrolled(True)
+
+    def screen():
+        return scrolled(False) + bottom()
+
     def await_text(text):
-        device.await_(lambda: text in ui(), text)
+        device.await_(lambda: text in screen(), text)
 
     def active(version):
         device.await_(lambda: device.state()['active'] is not None and device.state()['active']['version'] == version
@@ -64,8 +81,8 @@ def run(root, serial, app, archive, catalog, query, head, server, adb, ui, tap):
         # The retained p1 is listed and can be relaunched after a warning.
         controls(adb, app)
         await_text('Previous versions')
-        screen = ui()
-        assert 'Version 1' in screen and 'Last ran successfully' in screen, screen
+        shown = bottom()
+        assert 'Version 1' in shown and 'Last ran successfully' in shown, shown
         main = adb('shell', 'pidof', app).strip()
         tap('Relaunch this version…')
         warning = ui()
@@ -83,8 +100,8 @@ def run(root, serial, app, archive, catalog, query, head, server, adb, ui, tap):
         await_text('Automatic updates are paused up to version 2')
         tap('Check now')
         device.await_(lambda: 'Checking' not in ui(), 'check finished')
-        screen = ui()
-        assert 'is available to download' not in screen and 'Download update' not in screen, screen
+        shown = screen()
+        assert 'is available to download' not in shown and 'Download update' not in shown, shown
         assert device.state()['active']['version'] == 1 and device.state()['pending'] is None
         print('PASS: rollback hold keeps the offered p2 from being downloaded again', serial, flush=True)
 
@@ -93,5 +110,5 @@ def run(root, serial, app, archive, catalog, query, head, server, adb, ui, tap):
         active(2)
         controls(adb, app)
         await_text('Previous versions')
-        assert 'Automatic updates are paused' not in ui()
+        assert 'Automatic updates are paused' not in bottom()
         print('PASS: return to the newer p2 via relaunch ends the hold', serial, flush=True)
