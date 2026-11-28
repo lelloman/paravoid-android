@@ -26,6 +26,20 @@ evidence and do not establish installed coverage of the current engine. Current
 runs must record their revision, platform, command and results. Process death does
 not establish physical power-loss durability.
 
+## Relaunching a retained previous version
+
+Build the ordinary empty/public A/p1 fixture (with `packageParavoidAndroidDebugParavoidVpk`;
+add `-PprobeAbis=x86,x86_64,arm64-v8a` for a 32-bit-only image such as API 30 TV) and run:
+
+```sh
+python3 delivery/device-tests/public_bootstrap.py --serial emulator-SERIAL --relaunch
+```
+
+After p1 runs, the harness reissues the real components as signed p2, downloads and activates it
+through the shell controls, then relaunches the retained p1 from **Previous versions** (a
+cancelled warning first), checks the coordinated restart into p1, checks that the rollback hold
+keeps the still-offered p2 from downloading, and returns to p2, which ends the hold.
+
 ## Release HTTPS and large valid payloads
 
 See [release HTTPS acceptance](HTTPS-RELEASE.md) for signed, non-debuggable APKs,
