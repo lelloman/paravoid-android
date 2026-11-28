@@ -32,9 +32,11 @@ final class RecoveryCoordinator {
             boolean staging=snapshot.activity==DeliveryController.Activity.STAGING;
             boolean busy=staging || snapshot.activity==DeliveryController.Activity.CHECKING || snapshot.activity==DeliveryController.Activity.DOWNLOADING;
             boolean ready=snapshot.lifecycle!=null && snapshot.lifecycle.pending!=null;
+            // A refused relaunch is explained on the update screen that asked for it.
+            String error=snapshot.errorCode!=null && snapshot.errorCode.startsWith("RELAUNCH_") ? null : snapshot.errorCode;
             String message=ready ? tr("Update ready. Restart to apply it.") : staging ? tr("Verifying and staging update…") :
                 snapshot.activity==DeliveryController.Activity.DOWNLOADING ? tr("Downloading update: %1$s / %2$s bytes",snapshot.bytes,snapshot.totalBytes) :
-                snapshot.errorCode!=null ? tr("Update unavailable (%1$s).",snapshot.errorCode) : snapshot.available!=null ? tr("Update available: %1$s",snapshot.available.payloadVersion) :
+                error!=null ? tr("Update unavailable (%1$s).",error) : snapshot.available!=null ? tr("Update available: %1$s",snapshot.available.payloadVersion) :
                 busy ? tr("Checking for updates…") : tr("No compatible update is available.");
             state=new State(message,busy,staging,ready,ready ? null : snapshot.available,
                 snapshot.lifecycle!=null && !snapshot.lifecycle.retained.isEmpty());
