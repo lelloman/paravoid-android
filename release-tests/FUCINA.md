@@ -40,14 +40,16 @@ Compiled bytes depend on the toolchain, not only on the source. Shells record a 
 of their runtime classes, so a payload must use Paravoid compiled exactly as its
 installed shell's was; and Groovy plugins compiled by Gradle 8 (Groovy 3) fail under
 Gradle 9 (Groovy 4). The plain `<hash>` version is built with the revision's own
-wrapper on JDK 21. Other toolchains are published as suffixed versions of the same
-revision, set with `JAVA_HOME` and `PARAVOID_GRADLE`:
+wrapper on JDK 21 and AGP 8.13's default build-tools 35.0.0 (whose `aidl` output differs
+from 36.0.0's). Other toolchains are published as suffixed versions of the same
+revision, set with `JAVA_HOME`, `PARAVOID_GRADLE` and `PARAVOID_BUILD_TOOLS`:
 
 | Version | Toolchain | For |
 | --- | --- | --- |
 | `<hash>` | revision's wrapper (Gradle 8.13), JDK 21 | Gradle 8 apps |
 | `<hash>-jdk17` | revision's wrapper, JDK 17 | shells built from source with JDK 17 |
 | `<hash>-gradle9` | Gradle 9.1, JDK 21 | Gradle 9 apps |
+| `<hash>-gradle9-bt36` | Gradle 9.1, JDK 21, build-tools 36.0.0 | Gradle 9 shells built from source with AGP 9 |
 
 ```sh
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 PARAVOID_VERSION=<hash>-jdk17 \
