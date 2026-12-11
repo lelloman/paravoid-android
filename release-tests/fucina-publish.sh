@@ -22,7 +22,8 @@ Environment: ANDROID_HOME (required); FUCINA_MAVEN_PUBLISH_TOKEN,
 FUCINA_MAVEN_PUBLISH_TOKEN_FILE or ~/.config/fucina/lellodesign-maven-publish.token
 (package write token; FUCINA_MAVEN_TOKEN is the read token apps use and is ignored);
 FUCINA_MAVEN_URL (default https://fucina.homelab/api/packages/lelloman/maven);
-PARAVOID_VERSION overrides the version; PARAVOID_GRADLE_USER_HOME and
+PARAVOID_VERSION overrides the version; PARAVOID_GRADLE is an absolute Gradle executable
+for staging and the consumer (default: the revision's wrapper); PARAVOID_GRADLE_USER_HOME and
 PARAVOID_OFFLINE=true as for the other release-tests scripts.
 HELP
 }
@@ -90,7 +91,8 @@ for module in paravoid-recovery-api paravoid-update-ipc paravoid-update-api para
     [[ -d "$source_dir/$module" ]] && tasks+=(":$module:publishAllPublicationsToLocalStagingRepository")
 done
 echo "Staging $group:*:$version from $commit"
-(cd "$source_dir" && chmod +x gradlew && ./gradlew "${common[@]}" "${tasks[@]}")
+gradle=${PARAVOID_GRADLE:-}
+(cd "$source_dir" && chmod +x gradlew && "${gradle:-./gradlew}" "${common[@]}" "${tasks[@]}")
 
 # The consumer resolves the plugin markers and the runtime only from the staged repository.
 # Prefer the revision's own consumer, which matches that revision's plugin DSL.
@@ -102,7 +104,7 @@ python3 "$consumer/prepare.py"
 # Without -PparavoidGroup the consumer resolves plugins through their markers, as apps do.
 consumer_args=()
 for arg in "${common[@]}"; do [[ "$arg" == -PparavoidGroup=* ]] || consumer_args+=("$arg"); done
-"$here/gradlew" "${consumer_args[@]}" -p "$consumer" \
+"${gradle:-$here/gradlew}" "${consumer_args[@]}" -p "$consumer" \
     assembleNormalDebug assembleParavoidAndroidDebug packageParavoidAndroidDebugParavoidVpk
 
 # Fucina generates maven-metadata.xml and checksums itself. Upload libraries first, then the
