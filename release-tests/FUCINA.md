@@ -15,30 +15,38 @@ ANDROID_HOME=~/Android/Sdk bash release-tests/fucina-publish.sh --dry-run <revis
 ANDROID_HOME=~/Android/Sdk bash release-tests/fucina-publish.sh <revision>
 ```
 
-`<revision>` defaults to `HEAD` and must be on `origin/master`. The script exports
-that commit with `git archive`, stages all its modules with the revision's own
-build (so older pinned revisions publish unchanged), and builds the standalone
-consumer in `release-tests/consumer` against the staged files only. Then it uploads
-them as `com.lelloman.paravoid:<module>:<hash>`, including the plugin markers.
-Fucina generates checksums and `maven-metadata.xml`. A published version is never
-replaced: the script refuses a version that already exists.
+`<revision>` defaults to `HEAD` and must be on `origin/master`; revisions from
+`8fe6b8f` on (the first with local staging) can be published. The script exports
+that commit with `git archive`, stages the nine listed modules it has with the
+revision's own build, and builds that revision's standalone consumer
+(`release-tests/consumer`) against the staged files only, resolving plugins through
+their markers as apps do. Then it uploads them as
+`com.lelloman.paravoid:<module>:<hash>`: libraries first, plugin markers last, the
+`com.lelloman.paravoid` marker at the very end. Fucina generates checksums and
+`maven-metadata.xml`. A version whose main marker exists is complete and is never
+replaced; if an upload fails midway, delete the partial version from Fucina's
+package settings and run the script again. A new publishable module must be added
+to the script's list.
 
-The token comes from `FUCINA_MAVEN_TOKEN`, `FUCINA_MAVEN_TOKEN_FILE` or
-`~/.config/fucina/lellodesign-maven-publish.token`, a package write token for the
-`lelloman` owner. It is passed to curl on stdin, never as an argument.
+The token comes from `FUCINA_MAVEN_PUBLISH_TOKEN`, `FUCINA_MAVEN_PUBLISH_TOKEN_FILE`
+or `~/.config/fucina/lellodesign-maven-publish.token`, a package write token for the
+`lelloman` owner (`FUCINA_MAVEN_TOKEN` is the read token apps use and is ignored
+here). It is passed to curl on stdin, never as an argument, and the Gradle builds
+do not see it.
 
 ## Consume it (Kotlin DSL)
 
 The registry is private: builds need LAN or VPN access, Fucina's CA in the trust
-store, and a read token. Route only Paravoid (and other `com.lelloman` packages)
-to Fucina:
+store, and a read token. Route only Paravoid's groups to Fucina:
 
 ```kotlin
 // settings.gradle.kts
-val fucinaToken = providers.environmentVariable("FUCINA_MAVEN_TOKEN").orNull
-    ?: providers.environmentVariable("FUCINA_MAVEN_TOKEN_FILE").orNull?.let { file(it).readText().trim() }
-    ?: file(System.getProperty("user.home") + "/.config/fucina/lellodesign-maven-consume.token")
-        .takeIf { it.isFile }?.readText()?.trim()
+// Token lookup (repeat it in each block: settings blocks cannot share declarations):
+// providers.environmentVariable("FUCINA_MAVEN_TOKEN").orNull?.takeIf { it.isNotBlank() }
+//     ?: providers.environmentVariable("FUCINA_MAVEN_TOKEN_FILE").orNull?.let { File(it) }
+//         ?.takeIf { it.isFile }?.readText()?.trim()
+//     ?: File(System.getProperty("user.home"), ".config/fucina/lellodesign-maven-consume.token")
+//         .takeIf { it.isFile }?.readText()?.trim()
 
 pluginManagement {
     repositories {
@@ -46,7 +54,7 @@ pluginManagement {
             forRepository {
                 maven("https://fucina.homelab/api/packages/lelloman/maven") {
                     name = "Fucina"
-                    credentials { username = "lelloman"; password = /* same token lookup */ }
+                    credentials { username = "lelloman"; password = /* token lookup above */ }
                 }
             }
             filter { includeGroupByRegex("com\\.lelloman\\.paravoid(\\..*)?") }
