@@ -1,9 +1,10 @@
 # Local release staging
 
-Public distribution targets GitHub/JitPack; Fucina remains internal. See
-[JITPACK.md](JITPACK.md) for build configuration, plugin resolution, local tests
-and the remaining remote-release boundary. The commands below retain the
-original internal/local Maven coordinates and do not upload to Fucina.
+Public distribution targets GitHub/JitPack; see [JITPACK.md](JITPACK.md) for build
+configuration, plugin resolution, local tests and the remaining remote-release
+boundary. Internal apps consume commit builds from Fucina's private Maven registry;
+see [FUCINA.md](FUCINA.md) and `release-tests/fucina-publish.sh`. The other commands
+below retain the original internal/local Maven coordinates and do not upload.
 
 `CHANGELOG.md` records downstream-visible changes and migration steps. Use
 `python3 release-tests/changes.py --from <installed> --to <target>` for a
