@@ -2,8 +2,9 @@
 
 Public release source: `github.com/lelloman/paravoid-android`. JitPack builds a
 selected tag/commit and serves the Maven artifacts. Fucina remains internal;
-this setup does not change mirror direction, enable the disabled Fucina push
-remote, or assume a Fucina package-registry endpoint.
+this setup does not change mirror direction or enable the disabled Fucina push
+remote. Internal commit builds on Fucina's package registry are covered separately
+in [FUCINA.md](FUCINA.md).
 
 `jitpack.yml` selects JDK 17, installs the required SDK packages and explicitly
 publishes all nine projects (including the three included plugin builds) to Maven
