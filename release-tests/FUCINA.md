@@ -34,6 +34,32 @@ or `~/.config/fucina/lellodesign-maven-publish.token`, a package write token for
 here). It is passed to curl on stdin, never as an argument, and the Gradle builds
 do not see it.
 
+## Toolchain variants
+
+Compiled bytes depend on the toolchain, not only on the source. Shells record a hash
+of their runtime classes, so a payload must use Paravoid compiled exactly as its
+installed shell's was; and Groovy plugins compiled by Gradle 8 (Groovy 3) fail under
+Gradle 9 (Groovy 4). The plain `<hash>` version is built with the revision's own
+wrapper on JDK 21. Other toolchains are published as suffixed versions of the same
+revision, set with `JAVA_HOME` and `PARAVOID_GRADLE`:
+
+| Version | Toolchain | For |
+| --- | --- | --- |
+| `<hash>` | revision's wrapper (Gradle 8.13), JDK 21 | Gradle 8 apps |
+| `<hash>-jdk17` | revision's wrapper, JDK 17 | shells built from source with JDK 17 |
+| `<hash>-gradle9` | Gradle 9.1, JDK 21 | Gradle 9 apps |
+
+```sh
+JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 PARAVOID_VERSION=<hash>-jdk17 \
+  bash release-tests/fucina-publish.sh <revision>
+PARAVOID_GRADLE=/path/to/gradle-9.1.0/bin/gradle PARAVOID_VERSION=<hash>-gradle9 \
+  bash release-tests/fucina-publish.sh <revision>
+```
+
+A shell built from Fucina artifacts records their bytes, so its payloads keep using
+the version the shell was built with. The `-jdk17` variant bridges shells that were
+built from source before the move to Fucina; their next shell can use the plain version.
+
 ## Consume it (Kotlin DSL)
 
 The registry is private: builds need LAN or VPN access, Fucina's CA in the trust
