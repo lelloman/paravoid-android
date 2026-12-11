@@ -23,7 +23,8 @@ FUCINA_MAVEN_PUBLISH_TOKEN_FILE or ~/.config/fucina/lellodesign-maven-publish.to
 (package write token; FUCINA_MAVEN_TOKEN is the read token apps use and is ignored);
 FUCINA_MAVEN_URL (default https://fucina.homelab/api/packages/lelloman/maven);
 PARAVOID_VERSION overrides the version; PARAVOID_GRADLE is an absolute Gradle executable
-for staging and the consumer (default: the revision's wrapper); PARAVOID_GRADLE_USER_HOME and
+for staging and the consumer (default: the revision's wrapper); PARAVOID_BUILD_TOOLS pins the
+build-tools (e.g. 36.0.0) of the Android modules; PARAVOID_GRADLE_USER_HOME and
 PARAVOID_OFFLINE=true as for the other release-tests scripts.
 HELP
 }
@@ -83,6 +84,15 @@ common=(--no-daemon --max-workers=2 --console=plain
     "-PparavoidGroup=$group" "-PparavoidVersion=$version" "-PparavoidRepository=$stage")
 if [[ -n "${PARAVOID_GRADLE_USER_HOME:-}" ]]; then common+=(--gradle-user-home "$PARAVOID_GRADLE_USER_HOME"); fi
 if [[ "${PARAVOID_OFFLINE:-false}" == true ]]; then common+=(--offline); fi
+if [[ -n "${PARAVOID_BUILD_TOOLS:-}" ]]; then
+    [[ "$PARAVOID_BUILD_TOOLS" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid PARAVOID_BUILD_TOOLS: $PARAVOID_BUILD_TOOLS"
+    # AIDL output depends on the build-tools version, so a shell's AIDL classes pin it.
+    printf '%s\n' 'allprojects {' \
+        "    ['com.android.library', 'com.android.application'].each { id ->" \
+        "        pluginManager.withPlugin(id) { android.buildToolsVersion = '$PARAVOID_BUILD_TOOLS' }" \
+        '    }' '}' > "$work/build-tools.gradle"
+    common+=(--init-script "$work/build-tools.gradle")
+fi
 
 # Older revisions predate some modules; publish the ones that revision has.
 tasks=()
