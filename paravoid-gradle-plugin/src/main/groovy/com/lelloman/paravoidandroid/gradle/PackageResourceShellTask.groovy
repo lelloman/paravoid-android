@@ -59,7 +59,7 @@ abstract class PackageResourceShellTask extends DefaultTask {
             throw new GradleException('Resource shells do not yet support directBootAware or isolatedProcess components.')
         new ZipFile(shellClasses.get().asFile).withCloseable {
             if (it.getEntry('com/lelloman/paravoidandroid/runtime/EmbeddedResources.class') == null ||
-                it.getEntry('com/lelloman/paravoidandroid/runtime/PayloadResourceClassLoader.class') == null ||
+                it.getEntry('com/lelloman/paravoidandroid/runtime/PayloadJavaResources.class') == null ||
                 it.getEntry('com/lelloman/paravoidandroid/runtime/EmbeddedNativeLibraries.class') == null)
                 throw new GradleException('Resource shell requires a matching runtime with EmbeddedResources support.')
         }

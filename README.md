@@ -649,7 +649,8 @@ authentication and compatibility enforcement; see [V1.md](V1.md).
 The task also relocates merged Java resources into `java-resources.jar`, preserving
 the final AGP merge/exclude/pickFirst result and removing the installed copies.
 APK signatures and reserved Android build metadata are not Java payload content.
-A resource-only parent of the in-memory DEX loader provides class resource URLs,
+A resource-only parent of the in-memory DEX loader (a plain `PathClassLoader` over
+the JAR, so ART keeps its native class lookup) provides class resource URLs,
 streams/enumeration and service descriptors before user constructors/providers run.
 The JAR uses the same read-only, hash-checked no-backup cache rules as resources.
 On pre-existing Binder threads, use an explicit loader for `ServiceLoader`; those

@@ -101,6 +101,17 @@ these entries into a dated version section and document its exact upgrade path.
 
 ### Fixed
 
+- Payload classes now load through ART's native class lookup. The payload's Java
+  resources were served by a custom `ClassLoader` between the in-memory DEX loader and
+  the shell, and ART resolves classes natively only while every loader up the chain is
+  a framework DEX loader, so every payload class load went through Java
+  `ClassLoader.loadClass` and created and stack-walked three `ClassNotFoundException`s
+  (boot, shell, resource loader). On slow devices that was seconds of main-thread
+  startup (cold-start ANRs during Hilt component creation). `java-resources.jar` is now
+  served by a plain `PathClassLoader` in the same place; resource lookup order and
+  results are unchanged. The runtime class list a shell records changes, so this needs a
+  new shell.
+
 - Built-in WebSocket push now connects through chained reverse proxies. The handshake
   rejected any repeated response header, so a server behind two proxies that each add
   `Server` or `Alt-Svc` never received the subscription. Unvalidated headers may now
