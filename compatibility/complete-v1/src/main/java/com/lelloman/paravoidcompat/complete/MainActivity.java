@@ -63,6 +63,8 @@ public final class MainActivity extends Activity {
     }
     @Override public void onStart() {
         super.onStart();
+        // observeUpdates=false: an app that never watches update state, like a TV launcher.
+        if (!getIntent().getBooleanExtra("observeUpdates", true)) return;
         updateSubscription = ParavoidUpdates.get().observe(update -> {
             if (updateStatus == null) return;
             String label = update.updateAvailable() ? "Update available" : "Up to date";

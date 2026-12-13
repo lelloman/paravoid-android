@@ -33,23 +33,11 @@ public final class CompleteVpkVerifier implements VpkVerifier {
             byte[] manifest = zip.read(zip.entries.get("release.json"), Protocol.MAX_RELEASE_BYTES);
             String manifestHash = Digests.sha256(manifest);
             if (expected != null && !manifestHash.equals(expected.manifestSha256)) throw fail(INTEGRITY, "Release envelope digest mismatch");
-            Envelope envelope = authenticate(manifest, "release", policy.trust.releaseKeys, Protocol.MAX_RELEASE_BYTES);
-            Map<String,Object> b = envelope.body;
-            fields(b, "version applicationId shellContractId releaseId payloadVersion runtimeAbi formatVersion minSdk maxSdk abis ledgerSha256 inventory");
-            version(b, "version"); version(b, "formatVersion");
-            if (!policy.applicationId.equals(string(b, "applicationId")) || !policy.shellContractId.equals(hash(b, "shellContractId"))
-                    || policy.runtimeAbi != number(b, "runtimeAbi", 1)) throw fail(INCOMPATIBLE, "VPK installed scope mismatch");
-            long minimum = number(b, "minSdk", 1), maximum = number(b, "maxSdk", 0);
-            if (minimum < 30 || minimum > Integer.MAX_VALUE || maximum > Integer.MAX_VALUE || (maximum != 0 && maximum < minimum)
-                    || device.sdk < minimum || (maximum != 0 && device.sdk > maximum)) throw fail(INCOMPATIBLE, "VPK SDK range");
-            List<String> abis = abis(b.get("abis"));
-            if (!abis.isEmpty() && Collections.disjoint(abis, device.abis)) throw fail(INCOMPATIBLE, "No process-compatible native ABI");
-            ExpectedArchive identity = new ExpectedArchive(identifier(b, "releaseId"), number(b, "payloadVersion", 1), manifestHash, archiveHash, size);
-            if (identity.payloadVersion < policy.trust.minimumPayloadVersion) throw fail(REPLAY, "VPK below installed version floor");
-            if (expected != null && !expected.equals(identity)) throw fail(IDENTITY_CONFLICT, "VPK offered identity mismatch");
-            if (!(b.get("inventory") instanceof List)) throw fail(MALFORMED, "Invalid inventory");
-            List<?> rows = (List<?>)b.get("inventory");
-            if (rows.size() < 4 || rows.size() > 4095) throw fail(LIMIT_EXCEEDED, "Inventory count");
+            Header signed = header(manifest, manifestHash, archiveHash, size, policy, device, expected);
+            Envelope envelope = signed.envelope; Map<String,Object> b = signed.body;
+            long minimum = signed.minimum, maximum = signed.maximum;
+            List<String> abis = signed.abis; ExpectedArchive identity = signed.identity;
+            List<?> rows = rows(b);
             List<InventoryEntry> inventory = new ArrayList<>();
             Set<String> names = new HashSet<>(), nativeAbis = new HashSet<>();
             TreeSet<Integer> dexNumbers = new TreeSet<>();
@@ -110,6 +98,79 @@ public final class CompleteVpkVerifier implements VpkVerifier {
             return new VerifiedRelease(policy.applicationId, policy.shellContractId, envelope.keyId, hash(b, "ledgerSha256"),
                 identity, policy.runtimeAbi, (int)minimum, (int)maximum, abis, inventory, manifest);
         } catch (IOException error) { throw fail(IO, "Cannot read complete VPK"); }
+    }
+    /**
+     * Re-authenticates only the signed release envelope of a generation that this verifier already
+     * accepted completely, against the current installed policy and device scope. The archive and
+     * its components are not read: the caller proves separately that the verified files are
+     * unchanged, and falls back to {@link #verifyRetained} when it cannot.
+     */
+    @Override public VerifiedRelease verifyRetainedEnvelope(byte[] manifest, ShellPolicy policy, RequestScope device,
+            ExpectedArchive accepted) throws ContractException {
+        Objects.requireNonNull(accepted);
+        validatePolicy(policy); scope(policy, device);
+        if (manifest.length < 1 || manifest.length > Protocol.MAX_RELEASE_BYTES) throw fail(LIMIT_EXCEEDED, "Release envelope size");
+        if (accepted.archiveSize < 22 || accepted.archiveSize > Protocol.MAX_ARCHIVE_BYTES) throw fail(LIMIT_EXCEEDED, "VPK byte limit");
+        String manifestHash = Digests.sha256(manifest);
+        if (!manifestHash.equals(accepted.manifestSha256)) throw fail(INTEGRITY, "Release envelope digest mismatch");
+        Header header = header(manifest, manifestHash, accepted.archiveSha256, accepted.archiveSize, policy, device, accepted);
+        Map<String,Object> b = header.body;
+        List<?> rows = rows(b);
+        List<InventoryEntry> inventory = new ArrayList<>();
+        Set<String> names = new HashSet<>(), nativeAbis = new HashSet<>();
+        TreeSet<Integer> dexNumbers = new TreeSet<>();
+        String previous = "", ledger = null;
+        for (Object row : rows) {
+            Map<String,Object> r = object(row); fields(r, "path size sha256");
+            String path = string(r, "path"), digest = hash(r, "sha256");
+            long componentSize = number(r, "size", 0);
+            if (path.compareTo(previous) <= 0 || !names.add(path)) throw fail(MALFORMED, "Inventory order/duplicates");
+            previous = path;
+            if (componentSize > accepted.archiveSize) throw fail(INTEGRITY, "Inventory coverage/size mismatch");
+            if (path.matches("code/classes(?:[2-9]|[1-9][0-9]+)?\\.dex")) dexNumbers.add(path.equals("code/classes.dex") ? 1 : dexNumber(path));
+            else if (path.equals("resource-ledger.json")) ledger = digest;
+            else if (path.matches("native/(arm64-v8a|armeabi-v7a|x86|x86_64)/[A-Za-z0-9_+.-]+\\.so")) nativeAbis.add(path.split("/")[1]);
+            else if (!path.equals("resources.apk") && !path.equals("java-resources.jar")) throw fail(MALFORMED, "Unknown component role");
+            inventory.add(new InventoryEntry(path, componentSize, digest));
+        }
+        if (!names.containsAll(Arrays.asList("code/classes.dex", "resources.apk", "java-resources.jar", "resource-ledger.json"))
+                || !nativeAbis.equals(new HashSet<>(header.abis))) throw fail(MALFORMED, "Incomplete component inventory");
+        if (!hash(b, "ledgerSha256").equals(ledger)) throw fail(INTEGRITY, "Resource ledger digest mismatch");
+        int sequence = 1; for (int n : dexNumbers) if (n != sequence++) throw fail(MALFORMED, "Noncontiguous DEX sequence");
+        return new VerifiedRelease(policy.applicationId, policy.shellContractId, header.envelope.keyId, hash(b, "ledgerSha256"),
+            header.identity, policy.runtimeAbi, (int)header.minimum, (int)header.maximum, header.abis, inventory, manifest);
+    }
+    private static final class Header {
+        final Envelope envelope; final Map<String,Object> body;
+        final long minimum, maximum; final List<String> abis; final ExpectedArchive identity;
+        Header(Envelope envelope, Map<String,Object> body, long minimum, long maximum, List<String> abis, ExpectedArchive identity) {
+            this.envelope = envelope; this.body = body; this.minimum = minimum; this.maximum = maximum; this.abis = abis; this.identity = identity;
+        }
+    }
+    /** Signed release fields checked against the installed policy and device scope; shared by every path. */
+    private static Header header(byte[] manifest, String manifestHash, String archiveHash, long size, ShellPolicy policy,
+            RequestScope device, ExpectedArchive expected) throws ContractException {
+        Envelope envelope = authenticate(manifest, "release", policy.trust.releaseKeys, Protocol.MAX_RELEASE_BYTES);
+        Map<String,Object> b = envelope.body;
+        fields(b, "version applicationId shellContractId releaseId payloadVersion runtimeAbi formatVersion minSdk maxSdk abis ledgerSha256 inventory");
+        version(b, "version"); version(b, "formatVersion");
+        if (!policy.applicationId.equals(string(b, "applicationId")) || !policy.shellContractId.equals(hash(b, "shellContractId"))
+                || policy.runtimeAbi != number(b, "runtimeAbi", 1)) throw fail(INCOMPATIBLE, "VPK installed scope mismatch");
+        long minimum = number(b, "minSdk", 1), maximum = number(b, "maxSdk", 0);
+        if (minimum < 30 || minimum > Integer.MAX_VALUE || maximum > Integer.MAX_VALUE || (maximum != 0 && maximum < minimum)
+                || device.sdk < minimum || (maximum != 0 && device.sdk > maximum)) throw fail(INCOMPATIBLE, "VPK SDK range");
+        List<String> abis = abis(b.get("abis"));
+        if (!abis.isEmpty() && Collections.disjoint(abis, device.abis)) throw fail(INCOMPATIBLE, "No process-compatible native ABI");
+        ExpectedArchive identity = new ExpectedArchive(identifier(b, "releaseId"), number(b, "payloadVersion", 1), manifestHash, archiveHash, size);
+        if (identity.payloadVersion < policy.trust.minimumPayloadVersion) throw fail(REPLAY, "VPK below installed version floor");
+        if (expected != null && !expected.equals(identity)) throw fail(IDENTITY_CONFLICT, "VPK offered identity mismatch");
+        return new Header(envelope, b, minimum, maximum, abis, identity);
+    }
+    private static List<?> rows(Map<String,Object> b) throws ContractException {
+        if (!(b.get("inventory") instanceof List)) throw fail(MALFORMED, "Invalid inventory");
+        List<?> rows = (List<?>)b.get("inventory");
+        if (rows.size() < 4 || rows.size() > 4095) throw fail(LIMIT_EXCEEDED, "Inventory count");
+        return rows;
     }
     private static int dexNumber(String path) throws ContractException {
         try { int n = Integer.parseInt(path.substring(12, path.length() - 4)); if (n > 4096) throw fail(LIMIT_EXCEEDED, "DEX count"); return n; }

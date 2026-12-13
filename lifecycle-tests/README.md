@@ -1,5 +1,18 @@
 # Track C lifecycle handoff
 
+## Verification stamps (2026-12-13)
+
+`StampTest` (in `run.sh`) covers the process-start rule of V1.md section 7: staging
+records a stamp and later loads re-authenticate the envelope without complete
+verification; a status-change-only edit, a same-bytes replacement (new inode), a missing
+stamp (older generations), a damaged or foreign stamp, another device scope, a verifier
+without envelope checks and an envelope that no longer authenticates each verify
+completely, and the first three record a new stamp; changed content and a writable
+component keep INTEGRITY and drop the stamp; explicit retry/relaunch loads always verify
+completely; cleanup removes stamps of removed generations. `LifecycleTest.Fixture` now
+implements the envelope check, so the other suites run their process starts through
+stamps, and their tampering cases through the fallback.
+
 ## Embedded payload below the floor (2026-10-20)
 
 `EmbeddedFloorTest` (in `run.sh`) reproduces the downstream phone state behind the

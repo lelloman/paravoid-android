@@ -6,7 +6,10 @@ import android.os.*;
 import com.lelloman.paravoidandroid.delivery.*;
 import java.util.*;
 
-/** Private command/observation IPC. The JobService shares the same process and engine. */
+/**
+ * Private command/observation IPC. The JobService shares the same process and engine. While a
+ * client is bound the update process stays in use (see {@link UpdateProcessIdle}).
+ */
 public final class UpdateService extends Service {
     private final Map<IBinder,DeliveryController.Listener> observers=new HashMap<>();
     private final Set<IBinder> visibleClients=new HashSet<>();
@@ -34,6 +37,13 @@ public final class UpdateService extends Service {
                             }),0); } catch(RemoteException gone) { observers.remove(reply.getBinder()); engine.unlisten(listener); }
                         } else engine.refreshSnapshot();
                         break;
+                    case UpdateWire.UNWATCH:
+                        // An on-demand client releasing its connection; its binder stays alive.
+                        if(reply!=null) {
+                            DeliveryController.Listener removed=observers.remove(reply.getBinder());
+                            if(removed!=null) engine.unlisten(removed);
+                            if(visibleClients.remove(reply.getBinder())) UpdateRuntime.visible(this,!visibleClients.isEmpty());
+                        } break;
                     case UpdateWire.REFRESH: engine.refreshSnapshot(); engine.foreground(); break;
                     case UpdateWire.VISIBLE:
                         if(reply!=null) {
@@ -65,8 +75,10 @@ public final class UpdateService extends Service {
         Message response=Message.obtain(null,UpdateWire.SNAPSHOT); response.setData(UpdateWire.snapshot(failed));
         try { reply.send(response); } catch(RemoteException ignored) { }
     }
+    @Override public void onCreate() { super.onCreate(); UpdateProcessIdle.acquire(); }
     @Override public IBinder onBind(Intent intent) { return inbox.getBinder(); }
     @Override public void onDestroy() {
+        UpdateProcessIdle.release();
         UpdateRuntime.visible(this,false);
         java.util.List<DeliveryController.Listener> removed=new java.util.ArrayList<>(observers.values());
         UpdateRuntime.engine(this).thenAccept(engine-> { for(DeliveryController.Listener listener:removed) engine.unlisten(listener); });

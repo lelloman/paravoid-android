@@ -10,7 +10,7 @@ import java.util.*;
 /** IPC contains framework primitives only; no payload class loader or credentials. */
 final class UpdateWire {
     static final int WATCH=1, SNAPSHOT=2, CHECK=3, UPDATE=4, RETRY=5, CANCEL=6, SCHEDULE=7, RETAIN=8, QUARANTINE=9, REFRESH=10, VISIBLE=11, DISMISS=12,
-        RELAUNCH=13, CLEAR_HOLD=14;
+        RELAUNCH=13, CLEAR_HOLD=14, UNWATCH=15;
     static Bundle offer(ExpectedArchive a) {
         if(a==null) return null;
         Bundle b=new Bundle(); b.putString("id",a.releaseId); b.putLong("version",a.payloadVersion); b.putLong("size",a.archiveSize);

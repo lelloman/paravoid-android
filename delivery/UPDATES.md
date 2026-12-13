@@ -43,6 +43,39 @@ connections use the foreground service described below. Background notification 
 can also use a downstream adapter. Android controls
 when scheduled jobs run; intervals and push hints are not exact execution deadlines.
 
+## Update process lifetime
+
+The `push.enabled` setting also decides how long `:paravoid_updates` lives.
+
+With push enabled, the app connects to the update process when it first needs it and
+stays connected until the app process ends: the connection carries the visibility that
+opens and closes the WebSocket, and update state streams to the app. The update process
+therefore lives as long as the app.
+
+With push disabled (the default), the update process runs only on demand, which matters
+for an app that never leaves the foreground, such as a TV launcher:
+
+- The app connects for a command (`checkNow()`, `updateNow()`, the update controls) and
+  for its replies, and releases the connection 15 seconds after the last command or reply,
+  unless a check, download or staging is still in progress. An open
+  `ParavoidUpdates.observe` subscription, the shell's update controls and the crash
+  recovery screen keep the connection, and live state, while they are open.
+- Periodic checks and retries are persisted JobScheduler jobs, and distributor hints go
+  through `UpdateTriggerService`; both start the update process when they run.
+- The update process exits 5 seconds after its last bound client, job, trigger or
+  broadcast has finished, once its engine has no queued command and nothing in progress
+  (soon enough to run before Android 13+ freezes the then cached process).
+- The app process learns that an update was staged from the selection journal: it watches
+  the journal file (inotify, no IPC or exported component) and reads it again whenever an
+  Activity resumes, then applies `restartBehavior` as before. A restart held while the app
+  is busy is unchanged.
+- The app process asks the update process for state once, 30 seconds after its first
+  Activity resumes, so that a freshly installed shell schedules its jobs without a reboot
+  or package update. `ParavoidUpdates.current()` can otherwise be stale or `UNAVAILABLE`
+  until something connects; subscribe with `observe` for live state.
+
+No configuration is needed: a shell built with push disabled gets this behavior.
+
 ## Background connection for development
 
 For a phone receiving pushed development builds, enable a shell-owned foreground service:

@@ -28,7 +28,7 @@ final class RecoveryCoordinator {
     RecoveryCoordinator(android.content.Context context,UpdateControl controls,CrashRecords records) {
         this.context=context; this.controls=controls; this.records=records;
         state=new State(tr("Ready to check for updates."),false,false,false,null);
-        controls.listen(snapshot -> {
+        DeliveryController.Listener listener = snapshot -> {
             boolean staging=snapshot.activity==DeliveryController.Activity.STAGING;
             boolean busy=staging || snapshot.activity==DeliveryController.Activity.CHECKING || snapshot.activity==DeliveryController.Activity.DOWNLOADING;
             boolean ready=snapshot.lifecycle!=null && snapshot.lifecycle.pending!=null;
@@ -41,11 +41,19 @@ final class RecoveryCoordinator {
             state=new State(message,busy,staging,ready,ready ? null : snapshot.available,
                 snapshot.lifecycle!=null && !snapshot.lifecycle.retained.isEmpty());
             if(observer!=null) observer.accept(state);
-        });
+        };
+        // Only a visible recovery screen keeps an on-demand update connection (see observe).
+        if(controls instanceof RemoteUpdates) ((RemoteUpdates)controls).observe(listener); else controls.listen(listener);
     }
     private String tr(String english,Object... args) { return ShellText.tr(context,english,args); }
-    void observe(Consumer<State> listener) { observer=listener; listener.accept(state); }
-    void detach(Consumer<State> listener,boolean cancel) { if(observer==listener) { observer=null; if(cancel) cancel(); } }
+    void observe(Consumer<State> listener) {
+        if(observer==null) hold(true);
+        observer=listener; listener.accept(state);
+    }
+    void detach(Consumer<State> listener,boolean cancel) {
+        if(observer==listener) { observer=null; hold(false); if(cancel) cancel(); }
+    }
+    private void hold(boolean held) { if(controls instanceof RemoteUpdates) ((RemoteUpdates)controls).hold(held); }
     void start() { if(!started) { started=true; if(!records.providerInterrupted()) controls.foreground(); } }
     void check(boolean explicit) { controls.checkNow(); }
     void update() { if(state.offer!=null) controls.updateNow(state.offer); }

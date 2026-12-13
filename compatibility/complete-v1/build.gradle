@@ -48,6 +48,7 @@ paravoid {
         debugHttpAllowed = !providers.gradleProperty('httpsAcceptance').present
         authentication = providers.gradleProperty('authentication').getOrElse('public')
         trustPolicyFile = layout.projectDirectory.file('build/keys/trust.json')
+        if (providers.gradleProperty('restartBehavior').present) restartBehavior = providers.gradleProperty('restartBehavior').get()
         if (providers.gradleProperty('backgroundPush').present) {
             restartBehavior = 'automatic'
             push {

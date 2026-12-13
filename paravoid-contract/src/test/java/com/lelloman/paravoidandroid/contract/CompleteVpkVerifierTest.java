@@ -78,6 +78,51 @@ public class CompleteVpkVerifierTest {
         c = components("A"); c.put("code/classes3.dex", dex()); rejected(pack(c, Collections.emptyMap()));
         c = components("A"); c.put("code/classes2.dex", dex()); assertEquals(5, verifier.verifyEmbedded(pack(c, Collections.emptyMap()), f.policy, f.scope).inventory.size());
     }
+    @Test public void retainedEnvelopeAuthenticatesTheSameReleaseWithoutTheArchive() throws Exception {
+        Map<String,byte[]> c = components("A"); byte[] elf = new byte[64];
+        elf[0] = 127; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F'; elf[4] = 2; elf[5] = 1; elf[6] = 1; elf[16] = 3; elf[18] = 62;
+        c.put("native/x86_64/libprobe.so", elf); c.put("code/classes2.dex", dex());
+        File archive = pack(c, Collections.singletonMap("abis", Collections.singletonList("x86_64")));
+        VerifiedRelease complete = verifier.verifyRetained(archive, f.policy, f.scope, verifier.verifyEmbedded(archive, f.policy, f.scope).identity);
+        VerifiedRelease quick = verifier.verifyRetainedEnvelope(complete.envelope(), f.policy, f.scope, complete.identity);
+        assertEquals(complete.identity, quick.identity);
+        assertEquals(complete.signerKeyId, quick.signerKeyId); assertEquals(complete.ledgerSha256, quick.ledgerSha256);
+        assertEquals(complete.abis, quick.abis); assertEquals(complete.minSdk, quick.minSdk); assertEquals(complete.maxSdk, quick.maxSdk);
+        assertEquals(complete.inventory.size(), quick.inventory.size());
+        for (int i = 0; i < complete.inventory.size(); i++) {
+            assertEquals(complete.inventory.get(i).path, quick.inventory.get(i).path);
+            assertEquals(complete.inventory.get(i).size, quick.inventory.get(i).size);
+            assertEquals(complete.inventory.get(i).sha256, quick.inventory.get(i).sha256);
+        }
+        assertArrayEquals(complete.envelope(), quick.envelope());
+        byte[] envelope = complete.envelope();
+        // Another accepted identity, altered envelope bytes, or bytes no longer valid under the
+        // installed policy and device scope are refused like complete verification refuses them.
+        ExpectedArchive renamed = new ExpectedArchive("other", complete.identity.payloadVersion, complete.identity.manifestSha256,
+            complete.identity.archiveSha256, complete.identity.archiveSize);
+        assertEquals(ContractException.Code.IDENTITY_CONFLICT, assertThrows(ContractException.class,
+            () -> verifier.verifyRetainedEnvelope(envelope, f.policy, f.scope, renamed)).code);
+        byte[] altered = envelope.clone(); altered[altered.length / 2] ^= 1;
+        assertEquals(ContractException.Code.INTEGRITY, assertThrows(ContractException.class,
+            () -> verifier.verifyRetainedEnvelope(altered, f.policy, f.scope, complete.identity)).code);
+        ExpectedArchive resigned = new ExpectedArchive(complete.identity.releaseId, complete.identity.payloadVersion, Digests.sha256(altered),
+            complete.identity.archiveSha256, complete.identity.archiveSize);
+        assertThrows(ContractException.class, () -> verifier.verifyRetainedEnvelope(altered, f.policy, f.scope, resigned));
+        TrustPolicy raised = new TrustPolicy(f.trust.applicationId, f.trust.releaseKeys, f.trust.headKeys, f.trust.grantKeys, 2, 1);
+        assertEquals(ContractException.Code.REPLAY, assertThrows(ContractException.class,
+            () -> verifier.verifyRetainedEnvelope(envelope, MetadataTestSupport.policy(raised), f.scope, complete.identity)).code);
+        RequestScope arm = new RequestScope(f.scope.applicationId, f.scope.shellContractId, f.scope.channel, 30,
+            Collections.singletonList("arm64-v8a"), f.scope.runtimeAbi);
+        assertEquals(ContractException.Code.INCOMPATIBLE, assertThrows(ContractException.class,
+            () -> verifier.verifyRetainedEnvelope(envelope, f.policy, arm, complete.identity)).code);
+        // The interface default offers no envelope-only check: callers verify completely.
+        VpkVerifier minimal = new VpkVerifier() {
+            public VerifiedRelease verifyDownloaded(File a, ShellPolicy p, RequestScope d, ExpectedArchive e) { throw new AssertionError(); }
+            public VerifiedRelease verifyEmbedded(File a, ShellPolicy p, RequestScope d) { throw new AssertionError(); }
+            public VerifiedRelease verifyRetained(File a, ShellPolicy p, RequestScope d, ExpectedArchive e) { throw new AssertionError(); }
+        };
+        assertNull(minimal.verifyRetainedEnvelope(envelope, f.policy, f.scope, complete.identity));
+    }
     @Test public void rejectsIdentityScopeRuntimeSdkAndInstalledFloors() throws Exception {
         for (Map<String,Object> change : Arrays.asList(Collections.<String,Object>singletonMap("applicationId", "wrong.app"),
                 Collections.<String,Object>singletonMap("shellContractId", "f".repeat(64)),

@@ -10,7 +10,7 @@ import java.util.zip.*;
 
 public final class LifecycleTest {
     /** Deliberately fake, test-source-only VPK evidence. These archives are NOT signed VPK vectors. */
-    static final class Fixture implements VpkVerifier {
+    static class Fixture implements VpkVerifier {
         final File source; final VerifiedRelease release;
         Fixture(Path directory, int version) throws Exception {
             this(directory, version, false);
@@ -47,8 +47,18 @@ public final class LifecycleTest {
                 return release;
             } catch (IOException e) { throw new ContractException(Code.IO, "fake IO"); }
         }
+        int retained, envelopes;
         public VerifiedRelease verifyRetained(File file, ShellPolicy policy, RequestScope device, ExpectedArchive expected) throws ContractException {
+            retained++;
             return verifyDownloaded(file, policy, device, expected);
+        }
+        /** Fake envelope re-authentication: the fixture's own envelope bytes under its contract. */
+        public VerifiedRelease verifyRetainedEnvelope(byte[] envelope, ShellPolicy policy, RequestScope device, ExpectedArchive expected) throws ContractException {
+            envelopes++;
+            if (!release.shellContractId.equals(policy.shellContractId)) throw new ContractException(Code.INCOMPATIBLE, "fake contract");
+            if (!release.identity.equals(expected) || !Arrays.equals(envelope, release.envelope()))
+                throw new ContractException(Code.INTEGRITY, "fake envelope");
+            return release;
         }
     }
     static String sha256(byte[] bytes) {
