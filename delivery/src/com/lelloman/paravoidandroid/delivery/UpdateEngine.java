@@ -163,6 +163,14 @@ public final class UpdateEngine implements UpdateControl {
         armLocalHint(); save(); publish(true);
     }
     public DeliveryController.Snapshot current() { return snapshot; }
+    /**
+     * Runs {@code callback} on the callback executor once every command queued before it has
+     * finished. Checks, downloads and staging run on the single worker, so none is in progress
+     * then and the process may end without losing work; durable intent is already saved.
+     */
+    public void whenIdle(Runnable callback) {
+        worker.execute(()->callbacks.execute(callback));
+    }
     @Override public void listen(DeliveryController.Listener listener) {
         listeners.add(listener); callbacks.execute(()-> { if(listeners.contains(listener) && snapshot!=null) listener.changed(snapshot); });
     }

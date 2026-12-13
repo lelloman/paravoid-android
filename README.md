@@ -418,7 +418,9 @@ for it, and so can a store installing shell updates (see
 [restart policy](delivery/UPDATES.md#holding-restarts-while-the-app-is-busy)).
 The state also exposes current, available and pending releases,
 an error code, and automatic-update preferences. `current()` reads the latest
-state without subscribing. The singleton is active in the main app process of a
+state without subscribing; with push disabled the shell connects to its update process
+only on demand, so subscribe for live state (see
+[update process lifetime](delivery/UPDATES.md#update-process-lifetime)). The singleton is active in the main app process of a
 complete shell with updates enabled; in other processes it reports `UNAVAILABLE`.
 The [complete compatibility app](compatibility/complete-v1/src/main/java/com/lelloman/paravoidcompat/complete/MainActivity.java)
 shows an app-owned status and update buttons.

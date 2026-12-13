@@ -6,9 +6,10 @@ import android.os.*;
 public final class UpdateReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context,Intent intent) {
         PendingResult pending=goAsync();
+        UpdateProcessIdle.acquire();
         UpdateRuntime.engine(context).whenComplete((engine,failure)-> {
             if(engine!=null) engine.foreground();
-            new Handler(Looper.getMainLooper()).post(pending::finish);
+            new Handler(Looper.getMainLooper()).post(()-> { pending.finish(); UpdateProcessIdle.release(); });
         });
     }
 }

@@ -64,10 +64,16 @@ public final class ParavoidUpdates {
     public static ParavoidUpdates get() { return INSTANCE; }
     public State current() { return state; }
 
-    /** Call from an Activity's onStart; close the returned subscription in onStop. */
+    /**
+     * Call from an Activity's onStart; close the returned subscription in onStop. With push disabled
+     * the shell connects to its update process only on demand; an open subscription keeps that
+     * connection, and live state, until it is closed.
+     */
     public Subscription observe(Observer observer) {
         Registration registration = new Registration(Objects.requireNonNull(observer));
         observers.add(registration);
+        UpdateControl value = controller;
+        if (value instanceof RemoteUpdates) { registration.held = (RemoteUpdates) value; registration.held.hold(true); }
         main.post(() -> { if (!registration.closed) observer.changed(state); });
         return registration;
     }
@@ -147,7 +153,9 @@ public final class ParavoidUpdates {
 
     static void install(UpdateControl value) {
         INSTANCE.controller = value;
-        value.listen(INSTANCE::received);
+        // The shell's own listener never keeps an on-demand connection; subscriptions do.
+        if (value instanceof RemoteUpdates) ((RemoteUpdates) value).observe(INSTANCE::received);
+        else value.listen(INSTANCE::received);
     }
 
     private void received(DeliveryController.Snapshot snapshot) {
@@ -166,7 +174,12 @@ public final class ParavoidUpdates {
     private final class Registration implements Subscription {
         final Observer callback;
         volatile boolean closed;
+        RemoteUpdates held;
         Registration(Observer callback) { this.callback = callback; }
-        public void close() { closed = true; observers.remove(this); }
+        public synchronized void close() {
+            if (closed) return;
+            closed = true; observers.remove(this);
+            if (held != null) held.hold(false);
+        }
     }
 }

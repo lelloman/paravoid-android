@@ -114,6 +114,18 @@ these entries into a dated version section and document its exact upgrade path.
   verification). The rule and its threat model are in V1.md section 7. Takes effect with
   the next shell APK.
 
+- With push disabled, the `:paravoid_updates` process no longer lives as long as the app.
+  The app connects to it only for commands and while update UI (an `observe`
+  subscription, the update controls, the crash recovery screen) is open, and releases the
+  connection when idle; the update process exits once no client, job, trigger or broadcast
+  uses it and nothing is in progress. Periodic jobs and distributor triggers still start it
+  on demand. The app learns about a staged update by watching the selection journal and
+  re-reading it when an Activity resumes, so `restartBehavior` keeps working without a
+  resident connection. Shells with push enabled are unchanged. `ParavoidUpdates.current()`
+  is only as fresh as the last connection in this mode; subscribe for live state. See
+  [update process lifetime](delivery/UPDATES.md#update-process-lifetime). Takes effect
+  with the next shell APK.
+
 ### Fixed
 
 - Payload classes now load through ART's native class lookup. The payload's Java
@@ -224,8 +236,9 @@ these entries into a dated version section and document its exact upgrade path.
   targets Android API 30+ and uses a standalone shell APK.
 - Apps integrating the new update state can subscribe in a screen's `onStart`
   and close the subscription in `onStop`. See the README example.
-- Fast retained-generation loading needs no app changes; rebuild and distribute the
-  shell APK.
+- Fast retained-generation loading and on-demand update processes need no app changes;
+  rebuild and distribute the shell APK. A shell with push disabled that reads
+  `ParavoidUpdates.current()` without subscribing should subscribe instead.
 - Existing complete shells that relied on the separate launcher icon should set
   `controlsLauncher = true` when upgrading. Payload minification remains opt-in;
   validate an actual minified payload with saved app data before publishing it.

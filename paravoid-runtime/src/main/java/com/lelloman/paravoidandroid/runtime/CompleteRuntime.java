@@ -36,6 +36,19 @@ final class CompleteRuntime {
     private final RestartHold restartHold = new RestartHold();
     private final Runnable recheckRestart = () -> offer();
     private DeliveryController.Snapshot latest;
+    /** Selection state the restart decision uses: from update snapshots or, on demand, read locally. */
+    private LifecycleSnapshot selection;
+    /**
+     * Push disabled: the update process runs only on demand (see {@link RemoteUpdates} and
+     * {@link UpdateProcessIdle}). The main process learns about a staged update from the selection
+     * journal instead of a resident update connection.
+     */
+    private final boolean onDemand;
+    private FileObserver journal;
+    private java.util.concurrent.ExecutorService selectionReader;
+    private boolean readingSelection, rereadSelection, foregroundRequested;
+    /** Delay of the one update-process query an on-demand main process makes, after its first resume. */
+    static final long FIRST_FOREGROUND_DELAY_MILLIS = 30_000;
 
     void suspendUpdates() { ((RemoteUpdates)controller).suspend(); }
     void resumeUpdates() { ((RemoteUpdates)controller).resume(); }
@@ -54,16 +67,19 @@ final class CompleteRuntime {
         lifecycle.openOrInitialize();
         try { LegacyDeliveryCleanup.reclaim(app.getNoBackupFilesDir(), app.getPackageName()); }
         catch (IOException ignored) { /* Old partials are disposable; retry cleanup on next start. */ }
-        controller = new RemoteUpdates(app);
+        onDemand = policy.updatesEnabled && !Boolean.parseBoolean(policy.updates.get("pushEnabled"));
+        RemoteUpdates remote = new RemoteUpdates(app, onDemand);
+        controller = remote;
         if(mainProcess && !shellOnly) {
             if(policy.updatesEnabled) ParavoidUpdates.listenBusy(busy-> { if(!busy) main.post(recheckRestart); });
             StoreBusyReports.install(app);
         }
-        if(policy.updatesEnabled && (mainProcess || shellOnly)) controller.listen(snapshot-> {
+        if(policy.updatesEnabled && (mainProcess || shellOnly)) remote.observe(snapshot-> {
             latest=snapshot;
+            if(snapshot.lifecycle!=null) selection=snapshot.lifecycle;
             offer();
         });
-        if (policy.updatesEnabled && (mainProcess || shellOnly)) ParavoidUpdates.install(controller);
+        if (policy.updatesEnabled && (mainProcess || shellOnly)) ParavoidUpdates.install(remote);
         if (shellOnly) {
             ShellUpdatesActivity.installController(controller);
             if (CrashRecovery.instance != null) {
@@ -74,14 +90,22 @@ final class CompleteRuntime {
         }
         if (mainProcess || shellOnly) ShellControlShortcut.install(app);
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
-            public void onActivityCreated(Activity activity, Bundle state) {}
+            public void onActivityCreated(Activity activity, Bundle state) { if(onDemandMain() && journal==null) watchSelection(); }
             public void onActivityStarted(Activity activity) { if(policy.updatesEnabled && (mainProcess || shellOnly)) if(++visibleActivities==1) ((RemoteUpdates)controller).visible(true); }
             public void onActivityResumed(Activity activity) {
                 resumedActivity=activity;
                 if(policy.updatesEnabled && (mainProcess || shellOnly) && !ShellRestart.inProgress()) PushForegroundService.startConfigured(activity);
                 if(!ShellRestart.inProgress()) resumeUpdates();
-                if (policy.updatesEnabled && (mainProcess || shellOnly)) controller.foreground();
-                if (mainProcess && !shellOnly) controller.refreshSnapshot();
+                if (onDemandMain()) {
+                    // No update-process start per resume (a launcher resumes often): read the journal
+                    // here, and ask the update process once, off the cold-start path, so that it
+                    // reconciles its jobs (a fresh install gets no boot or package broadcast).
+                    readSelection();
+                    if (!foregroundRequested) { foregroundRequested = true; main.postDelayed(controller::foreground, FIRST_FOREGROUND_DELAY_MILLIS); }
+                } else {
+                    if (policy.updatesEnabled && (mainProcess || shellOnly)) controller.foreground();
+                    if (mainProcess && !shellOnly) controller.refreshSnapshot();
+                }
                 if (!mainProcess || shellOnly || lease == null || uiHealthy || activity instanceof LauncherActivity) return;
                 View view = activity.getWindow().getDecorView();
                 ViewTreeObserver.OnDrawListener listener = new ViewTreeObserver.OnDrawListener() {
@@ -108,10 +132,46 @@ final class CompleteRuntime {
             public void onActivityDestroyed(Activity activity) {}
         });
     }
-    /** Shows what the latest snapshot calls for: a restart, or a prompt to download. Main thread. */
+    private boolean onDemandMain() { return onDemand && mainProcess && !shellOnly; }
+    /**
+     * Watches the store for selection journal replacements (atomic renames), such as the update
+     * process publishing a staged generation. inotify needs no IPC and no exported component.
+     */
+    private void watchSelection() {
+        File store = new File(app.getNoBackupFilesDir(), "paravoid-v1");
+        journal = new FileObserver(store, FileObserver.MOVED_TO) {
+            @Override public void onEvent(int event, String path) {
+                if ("selection".equals(path)) main.post(CompleteRuntime.this::readSelection);
+            }
+        };
+        journal.startWatching();
+    }
+    /** Main thread. Reads the selection state off the main thread, then offers a restart if due. */
+    private void readSelection() {
+        // Nothing to offer without a resumed Activity; the next resume reads it again.
+        if (resumedActivity == null) return;
+        if (readingSelection) { rereadSelection = true; return; }
+        readingSelection = true;
+        if (selectionReader == null) selectionReader = Executors.newSingleThreadExecutor(work -> {
+            Thread thread = new Thread(work, "paravoid-selection"); thread.setDaemon(true); return thread;
+        });
+        selectionReader.execute(() -> {
+            LifecycleSnapshot state = null;
+            try { state = lifecycle.snapshot(); }
+            catch (ContractException unavailable) { safeLog(unavailable.code); }
+            LifecycleSnapshot read = state;
+            main.post(() -> {
+                readingSelection = false;
+                if (read != null) { selection = read; offer(); }
+                if (rereadSelection) { rereadSelection = false; readSelection(); }
+            });
+        });
+    }
+    /** Shows what the latest state calls for: a restart, or a prompt to download. Main thread. */
     private void offer() {
+        if(offerRestart()) return;
         DeliveryController.Snapshot snapshot=latest;
-        if(snapshot==null || offerRestart()) return;
+        if(snapshot==null) return;
         // A busy app is not interrupted by a question either; the notification stays available.
         if(resumedActivity!=null && snapshot.promptRequired && !snapshot.available.equals(promptedOffer)
                 && !ParavoidUpdates.get().isBusy()) {
@@ -123,10 +183,10 @@ final class CompleteRuntime {
 
     /** Starts a policy-driven restart or restart prompt, unless the app is busy. Main thread. */
     private boolean offerRestart() {
-        DeliveryController.Snapshot snapshot=latest;
-        if(!mainProcess || resumedActivity==null || resumedActivity instanceof LauncherActivity
-            || snapshot==null || snapshot.lifecycle==null) return false;
-        ExpectedArchive pending=snapshot.lifecycle.pending;
+        LifecycleSnapshot state=selection;
+        if(!mainProcess || shellOnly || resumedActivity==null || resumedActivity instanceof LauncherActivity
+            || state==null) return false;
+        ExpectedArchive pending=state.pending;
         String configured=policy.updates.getOrDefault("restartBehavior","manual");
         String behavior=RestartPolicy.effectiveBehavior(configured,
             AutoRestartPreference.read(app,configured.equals("automatic")));

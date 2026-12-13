@@ -19,6 +19,7 @@ public final class UpdateTriggerService extends Service {
     private Map<String,List<String>> callers=Collections.emptyMap();
     @Override public void onCreate() {
         super.onCreate();
+        UpdateProcessIdle.acquire();
         try {
             policy=new ApkInstalledStateSource(new AndroidLifecycleEnvironment(this),new SignedMetadataVerifier()).read().policy;
             if(policy.updatesEnabled) callers=LocalTriggerCallers.read(policy.updates.get("localTriggerCallers"));
@@ -74,4 +75,5 @@ public final class UpdateTriggerService extends Service {
         }
     }
     @Override public IBinder onBind(Intent intent) { return binder; }
+    @Override public void onDestroy() { UpdateProcessIdle.release(); super.onDestroy(); }
 }

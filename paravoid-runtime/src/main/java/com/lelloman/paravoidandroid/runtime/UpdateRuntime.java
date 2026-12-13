@@ -21,6 +21,26 @@ final class UpdateRuntime {
     private static PushConnection socket;
     private static boolean appVisible;
     private static boolean backgroundConnection;
+    /**
+     * Push disabled: nothing keeps a connection to the update process, which ends once idle
+     * ({@link UpdateProcessIdle}). False until the engine has read the installed policy.
+     */
+    static synchronized boolean onDemand() {
+        return installedPolicy!=null && !Boolean.parseBoolean(installedPolicy.updates.get("pushEnabled"));
+    }
+    /**
+     * Calls back on the main thread with true when the process holds no update work: the engine
+     * failed to start, or it has no queued command and no operation in progress.
+     */
+    static void whenIdle(java.util.function.Consumer<Boolean> callback) {
+        CompletableFuture<UpdateEngine> engine;
+        synchronized(UpdateRuntime.class) { engine=instance; }
+        Handler main=new Handler(Looper.getMainLooper());
+        if(engine==null) { main.post(()->callback.accept(true)); return; }
+        if(!engine.isDone()) { main.post(()->callback.accept(false)); return; }
+        if(engine.isCompletedExceptionally()) { main.post(()->callback.accept(true)); return; }
+        engine.join().whenIdle(()->main.post(()->callback.accept(true)));
+    }
     static synchronized boolean backgroundAllowed() {
         return installedPolicy!=null && Boolean.parseBoolean(installedPolicy.updates.get("pushEnabled"))
             && Boolean.parseBoolean(installedPolicy.updates.get("pushBackgroundConnection"))

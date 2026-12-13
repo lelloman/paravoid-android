@@ -44,7 +44,26 @@ public final class UpdateEngineTest {
         rollbackHoldSuppressesAutomaticInstalls(1,false);
         rollbackHoldSuppressesAutomaticInstalls(0,true);
         relaunchCommands();
-        System.out.println("PASS update engine: push scope, duplicate suppression, consent, explicit update, check-only, disabled push, policy defaults vs durable choices, no stale offer of the selected/quarantined release, rollback hold, relaunch commands");
+        idleWaitsForQueuedWork();
+        System.out.println("PASS update engine: push scope, duplicate suppression, consent, explicit update, check-only, disabled push, policy defaults vs durable choices, no stale offer of the selected/quarantined release, rollback hold, relaunch commands, idle after queued work");
+    }
+    /** The update process may end only after commands queued before the idle probe have finished. */
+    static void idleWaitsForQueuedWork() throws Exception {
+        try(DeliveryClientTest.Setup s=new DeliveryClientTest.Setup(false)) {
+            ExecutorService worker=Executors.newSingleThreadExecutor();
+            try {
+                UpdateEngine e=new UpdateEngine(s.client,s.life,s.scope,s.clock,s.f.dir.resolve("idle-engine").toFile(),worker,Runnable::run,
+                    UpdateSchedule.defaults(),null,false,work->{});
+                CountDownLatch running=new CountDownLatch(1), release=new CountDownLatch(1);
+                worker.execute(()-> { running.countDown(); try { release.await(); } catch(InterruptedException stop) { Thread.currentThread().interrupt(); } });
+                check(running.await(5,TimeUnit.SECONDS));
+                java.util.concurrent.atomic.AtomicBoolean idle=new java.util.concurrent.atomic.AtomicBoolean();
+                e.whenIdle(()->idle.set(true));
+                Thread.sleep(100); check(!idle.get());
+                release.countDown(); worker.submit(()->{}).get();
+                check(idle.get());
+            } finally { worker.shutdownNow(); check(worker.awaitTermination(5,TimeUnit.SECONDS)); }
+        }
     }
     /** An offer saved before its release was selected and then quarantined must not be shown as an update. */
     static void savedOfferOfSelectedReleaseIsNotAvailable() throws Exception {

@@ -14,6 +14,9 @@ public final class UpdateJobService extends JobService {
     static void localHintQueued() { localStarted=false; }
     private final Map<JobParameters,Long> running=new IdentityHashMap<>();
     private final Handler main=new Handler(Looper.getMainLooper());
+    // JobScheduler binds this service only while it runs jobs.
+    @Override public void onCreate() { super.onCreate(); UpdateProcessIdle.acquire(); }
+    @Override public void onDestroy() { UpdateProcessIdle.release(); super.onDestroy(); }
     @Override public boolean onStartJob(JobParameters parameters) {
         if(parameters.getExtras().getBoolean("localTrigger")) synchronized(LOCAL_HINT_LOCK) { localStarted=true; }
         long token=TOKENS.incrementAndGet(); running.put(parameters,token);
