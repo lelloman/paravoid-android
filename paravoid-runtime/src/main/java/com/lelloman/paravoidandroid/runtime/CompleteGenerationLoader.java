@@ -16,7 +16,7 @@ final class CompleteGenerationLoader {
         // Must be durable before any code from this generation can execute, including providers.
         lease.beforeUserCode();
         EmbeddedResources.installVerified(application, files.resourcesApk);
-        ClassLoader resources = new PayloadResourceClassLoader(parent, files.javaResourcesJar);
+        ClassLoader resources = PayloadJavaResources.classLoader(parent, files.javaResourcesJar);
         ByteBuffer[] buffers = new ByteBuffer[files.dexFiles.size()];
         for (int i = 0; i < buffers.length; i++) {
             try (FileInputStream input = new FileInputStream(files.dexFiles.get(i))) {
