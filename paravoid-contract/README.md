@@ -32,12 +32,17 @@ to `Lifecycle.stageDownloaded`; B never calls a classloader or selects a version
   Caller must not mutate it during the call and remains responsible for deletion
   on success or failure. C copies to its private staging and verifies that copy;
   a copy race can only cause rejection, never trusting earlier verified bytes.
-  C must reverify the owned generation before each process load.
+  C verifies the owned generation completely once; each later process load
+  re-authenticates the release envelope with `verifyRetainedEnvelope` and checks C's
+  file-metadata stamp, falling back to `verifyRetained` on any mismatch (V1.md section 7).
 - Staging may perform bounded disk work; call off the UI thread. B can cancel its
   download before handoff. Once staging begins, it completes/rejects atomically;
   cancelling UI interest does not authorize interrupting a selection transaction.
 - `verifyEmbedded` and `verifyRetained` do not require a fresh head, but still
-  authenticate the complete archive and enforce installed compatibility. C checks
+  authenticate the complete archive and enforce installed compatibility.
+  `verifyRetainedEnvelope` repeats only the signed-envelope part (signature, inventory,
+  installed contract, device scope, version floor) for a generation already verified
+  completely; it reads no archive, and the default implementation returns null. C checks
   persisted floors/accepted identity, including across APK replacement.
 - `GenerationLease` intentionally has no public close operation: production code
   cannot release it while classes/threads remain alive. C retains the underlying

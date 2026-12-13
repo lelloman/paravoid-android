@@ -11,7 +11,11 @@ import java.security.*;
 import java.util.*;
 import java.util.zip.*;
 
-/** Materializes only inventory already authenticated by the mandatory shared VPK verifier. */
+/**
+ * Materializes only inventory already authenticated by the mandatory shared VPK verifier. A
+ * generation is verified completely when it is staged; later process starts check a
+ * {@link GenerationStamp} instead, and verify completely again whenever the stamp does not match.
+ */
 final class GenerationStore {
     static final class Prepared {
         final Path directory; final VerifiedRelease release;
@@ -19,14 +23,20 @@ final class GenerationStore {
     }
     static final class Loaded {
         final VerifiedRelease release; final GenerationFiles files;
-        Loaded(VerifiedRelease release, GenerationFiles files) { this.release = release; this.files = files; }
+        /** True when a matching stamp stood in for complete verification of the archive and components. */
+        final boolean stamped;
+        Loaded(VerifiedRelease release, GenerationFiles files, boolean stamped) {
+            this.release = release; this.files = files; this.stamped = stamped;
+        }
     }
     private final Path root;
     private final ShellPolicy policy;
     private final RequestScope device;
     private final VpkVerifier verifier;
+    private final String fingerprint;
     GenerationStore(Path root, ShellPolicy policy, RequestScope device, VpkVerifier verifier) {
         this.root = root; this.policy = policy; this.device = device; this.verifier = Objects.requireNonNull(verifier);
+        fingerprint = GenerationStamp.fingerprint(policy, device);
     }
     Prepared prepare(File source, ExpectedArchive expected) throws ContractException {
         ProcessLocks.requireOutsideSelection();
@@ -85,11 +95,75 @@ final class GenerationStore {
         Files.setPosixFilePermissions(destination, PosixFilePermissions.fromString("r-x------"));
         AtomicRecord.syncDirectory(destination);
         AtomicRecord.syncDirectory(destination.getParent()); AtomicRecord.syncDirectory(root.resolve("staging"));
+        // Verified completely by prepare(); later starts of this generation check the stamp.
+        remember(destination, name, prepared.release);
         return new SelectionJournal.Generation(name, prepared.release.identity);
     }
-    Loaded load(SelectionJournal.Generation generation) throws ContractException {
+    /** A process start: a matching stamp replaces complete verification. */
+    Loaded load(SelectionJournal.Generation generation) throws ContractException { return load(generation, true); }
+    /**
+     * Verifies a retained generation before a process loads it. With {@code stamped}, a stamp
+     * recorded after complete verification, re-authenticated release envelope and unchanged file
+     * metadata stand in for hashing the archive and components; anything else, including a missing
+     * stamp (older generations), verifies completely and then records a new stamp. A complete
+     * verification failure removes the stamp and keeps its error code.
+     */
+    Loaded load(SelectionJournal.Generation generation, boolean stamped) throws ContractException {
         ProcessLocks.requireOutsideSelection();
         Path directory = root.resolve("generations").resolve(generation.directory);
+        if (stamped) {
+            Loaded quick = stamped(generation, directory);
+            if (quick != null) return quick;
+        }
+        Loaded loaded;
+        try { loaded = verified(generation, directory); }
+        catch (ContractException failure) { forget(generation.directory); throw failure; }
+        remember(directory, generation.directory, loaded.release);
+        return loaded;
+    }
+    private Loaded stamped(SelectionJournal.Generation generation, Path directory) {
+        try {
+            Path record = GenerationStamp.path(root, generation.directory);
+            if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)) return null;
+            GenerationStamp stamp = GenerationStamp.decode(new AtomicRecord(record).read());
+            if (!stamp.directory.equals(generation.directory) || !stamp.identity.equals(generation.identity)
+                    || !stamp.policy.equals(fingerprint)) return null;
+            VerifiedRelease release = verifier.verifyRetainedEnvelope(stamp.envelope(), policy, device, generation.identity);
+            if (release == null || !generation.identity.equals(release.identity)) return null;
+            GenerationStamp current = GenerationStamp.capture(directory, generation.directory, release, fingerprint);
+            if (current == null || !stamp.matches(current, release)) return null;
+            return new Loaded(release, files(directory, release), true);
+        } catch (IOException | ContractException | RuntimeException mismatch) {
+            // Not proof of damage: complete verification decides, with its own error code.
+            return null;
+        }
+    }
+    /** Best effort: without a stamp the next start verifies completely again. */
+    private void remember(Path directory, String name, VerifiedRelease release) {
+        try {
+            GenerationStamp stamp = GenerationStamp.capture(directory, name, release, fingerprint);
+            if (stamp == null) return;
+            byte[] bytes = stamp.encode();
+            if (bytes.length <= AtomicRecord.MAX_BYTES) new AtomicRecord(GenerationStamp.path(root, name)).write(bytes);
+        } catch (IOException | RuntimeException unavailable) { forget(name); }
+    }
+    private void forget(String name) {
+        try { Files.deleteIfExists(GenerationStamp.path(root, name)); }
+        catch (IOException | RuntimeException ignored) { /* A stale stamp never matches changed files. */ }
+    }
+    /** Removes stamps of generations no longer on disk. Caller holds the preparation lock. */
+    void forgetRemoved() throws IOException {
+        try (java.util.stream.Stream<Path> entries = Files.list(root)) {
+            for (Path path : (Iterable<Path>) entries::iterator) {
+                String name = path.getFileName().toString();
+                if (!name.startsWith(GenerationStamp.PREFIX)) continue;
+                String directory = name.substring(GenerationStamp.PREFIX.length());
+                if (!Files.isDirectory(root.resolve("generations").resolve(directory), LinkOption.NOFOLLOW_LINKS))
+                    Files.deleteIfExists(path);
+            }
+        }
+    }
+    private Loaded verified(SelectionJournal.Generation generation, Path directory) throws ContractException {
         Path archive = directory.resolve("archive.vpk");
         try {
             immutable(archive);
@@ -97,24 +171,28 @@ final class GenerationStore {
             if (!generation.identity.equals(release.identity)) throw fail(Code.INTEGRITY);
             Path components = directory.resolve("components");
             for (InventoryEntry entry : release.inventory) verify(component(components, entry.path), entry.size, entry.sha256);
-            Set<String> inventory = new HashSet<>();
-            for (InventoryEntry entry : release.inventory) inventory.add(entry.path);
-            List<File> dex = new ArrayList<>();
-            if (!inventory.contains("code/classes.dex") || !inventory.contains("resources.apk")
-                    || !inventory.contains("java-resources.jar")) throw fail(Code.INTEGRITY);
-            dex.add(components.resolve("code/classes.dex").toFile());
-            for (int n = 2; inventory.contains("code/classes" + n + ".dex"); n++)
-                dex.add(components.resolve("code/classes" + n + ".dex").toFile());
-            File nativeDirectory = null;
-            if (!release.abis.isEmpty()) {
-                for (String abi : device.abis) if (release.abis.contains(abi)) {
-                    nativeDirectory = components.resolve("native").resolve(abi).toFile(); break;
-                }
-                if (nativeDirectory == null || !nativeDirectory.isDirectory()) throw fail(Code.INCOMPATIBLE);
-            }
-            return new Loaded(release, new GenerationFiles(dex, components.resolve("resources.apk").toFile(),
-                components.resolve("java-resources.jar").toFile(), nativeDirectory));
+            return new Loaded(release, files(directory, release), false);
         } catch (IOException e) { throw fail(Code.INTEGRITY); }
+    }
+    private GenerationFiles files(Path directory, VerifiedRelease release) throws ContractException {
+        Path components = directory.resolve("components");
+        Set<String> inventory = new HashSet<>();
+        for (InventoryEntry entry : release.inventory) inventory.add(entry.path);
+        List<File> dex = new ArrayList<>();
+        if (!inventory.contains("code/classes.dex") || !inventory.contains("resources.apk")
+                || !inventory.contains("java-resources.jar")) throw fail(Code.INTEGRITY);
+        dex.add(components.resolve("code/classes.dex").toFile());
+        for (int n = 2; inventory.contains("code/classes" + n + ".dex"); n++)
+            dex.add(components.resolve("code/classes" + n + ".dex").toFile());
+        File nativeDirectory = null;
+        if (!release.abis.isEmpty()) {
+            for (String abi : device.abis) if (release.abis.contains(abi)) {
+                nativeDirectory = components.resolve("native").resolve(abi).toFile(); break;
+            }
+            if (nativeDirectory == null || !nativeDirectory.isDirectory()) throw fail(Code.INCOMPATIBLE);
+        }
+        return new GenerationFiles(dex, components.resolve("resources.apk").toFile(),
+            components.resolve("java-resources.jar").toFile(), nativeDirectory);
     }
     private static final Map<String, String> UNRECORDED = new HashMap<>();
     /**

@@ -166,6 +166,7 @@ final class CompleteRuntime {
             LifecycleSnapshot settled = lifecycle.snapshot();
             if (settled.active == null && settled.pending == null) stageEmbeddedOrExplain(false, null);
         }
+        long checking = SystemClock.elapsedRealtime();
         try { lease = lifecycle.acquireForProcess(); }
         catch (ContractException error) {
             // A repair APK can carry a higher release under the same contract too.
@@ -182,6 +183,9 @@ final class CompleteRuntime {
             if (settled == null) settled = embeddedRepair();
             lease = settled;
         }
+        android.util.Log.i("ParavoidAndroid", "Payload " + lease.release().identity.payloadVersion + " checked in "
+            + (SystemClock.elapsedRealtime() - checking) + " ms by "
+            + (RuntimeLifecycle.checkedByStamp(lease) ? "verification stamp" : "complete verification"));
         installStartupObserver();
         if (CrashRecovery.instance != null) {
             CrashRecovery.instance.identity(policy.shellContractId, lease.release().identity);

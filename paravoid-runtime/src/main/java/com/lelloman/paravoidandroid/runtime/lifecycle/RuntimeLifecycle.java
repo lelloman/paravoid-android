@@ -347,6 +347,13 @@ public final class RuntimeLifecycle implements Lifecycle {
         return selection(j -> j.snapshot(bytes, policy.shellContractId, policy.trust.minimumPayloadVersion,
             generation -> GenerationStore.unrecordedContract(root, generation)));
     }
+    /**
+     * Whether this process's generation was admitted by its verification stamp (unchanged files of a
+     * generation verified completely before) rather than by complete verification. Diagnostic only.
+     */
+    public static boolean checkedByStamp(GenerationLease lease) {
+        return lease instanceof Lease && ((Lease) lease).loaded.stamped;
+    }
     @Override public GenerationLease acquireForProcess() throws ContractException {
         InstalledStateSource.Snapshot current = currentInstalled();
         synchronized (PROCESS_HANDLES) {
@@ -403,7 +410,8 @@ public final class RuntimeLifecycle implements Lifecycle {
     @Override public void retryQuarantined(ExpectedArchive release) throws ContractException {
         InstalledStateSource.Snapshot current = currentInstalled();
         SelectionJournal.Generation candidate = selection(j -> j.selectedForRetry(release));
-        generations.load(candidate); // An intact retry is explicit; corruption must be repaired with verified bytes.
+        // An intact retry is explicit and verified completely; corruption must be repaired with verified bytes.
+        generations.load(candidate, false);
         selection(j -> {
             if (current != null && !installed.isCurrent(current)) throw fail(Code.CREDENTIAL_CHANGED);
             j.retry(candidate); return null;
@@ -411,8 +419,8 @@ public final class RuntimeLifecycle implements Lifecycle {
     }
     /**
      * Explicit, user-confirmed relaunch of a retained previous generation (never automatic recovery).
-     * The bytes are verified like a cold start loads them: signature, archive and component digests,
-     * installed contract, device scope and installed minimum version; a refusal changes nothing. The
+     * The bytes are verified completely, as when they were staged: signature, archive and component
+     * digests, installed contract, device scope and installed minimum version; a refusal changes nothing. The
      * generation then becomes pending and is selected only by a coordinated cold start with no
      * process left on the current one, with a normal trial (a failed start quarantines it). Replay
      * floors and admission history are not touched.
@@ -422,7 +430,7 @@ public final class RuntimeLifecycle implements Lifecycle {
         InstalledStateSource.Snapshot current = currentInstalled();
         SelectionJournal.Generation candidate = selection(j ->
             j.retainedForRelaunch(release, policy.shellContractId, policy.trust.minimumPayloadVersion));
-        generations.load(candidate);
+        generations.load(candidate, false);
         selection(j -> {
             if (current != null && !installed.isCurrent(current)) throw fail(Code.CREDENTIAL_CHANGED);
             j.relaunch(candidate); return null;
@@ -457,7 +465,8 @@ public final class RuntimeLifecycle implements Lifecycle {
                 });
                 return null;
             });
-            deleteChildren(root.resolve("trash")); return null;
+            deleteChildren(root.resolve("trash"));
+            generations.forgetRemoved(); return null;
         });
     }
     private void cleanAbandonedStaging() throws IOException { deleteChildren(root.resolve("staging")); }

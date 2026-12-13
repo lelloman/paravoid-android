@@ -150,7 +150,9 @@ holds no payload generation lease.
 - C defines one lock order and proves OS-backed lease semantics. No HTTP, UI
   wait or long archive transfer/verification while holding the selection lock.
   Publish selection with a short atomic critical section after preparation.
-- Reverify before each process loads a generation. Cleanup cannot remove leased,
+- Verify a generation completely when staged; each process load re-authenticates its
+  release envelope and checks its verification stamp, verifying completely again on any
+  mismatch (V1.md section 7). Cleanup cannot remove leased,
   selected or protected pending/trial generations.
 - Failed download/verification leaves a runnable selected generation usable.
 - No automatic reset of corrupt anti-replay state, anonymous authentication

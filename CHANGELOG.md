@@ -99,6 +99,21 @@ these entries into a dated version section and document its exact upgrade path.
 - The extra **App updates** launcher icon defaults to off. Set
   `paravoid { controlsLauncher = true }` to keep that separate entry.
 
+- Process starts no longer verify the retained generation completely. A generation is
+  verified completely once, when staged; later starts re-authenticate its signed release
+  envelope and compare a stamp of its files' metadata (size, inode, mode, modification and
+  status-change times) recorded right after that verification, which takes about a
+  millisecond instead of hashing the whole archive and every component on the main thread
+  (about 145 ms on a desktop JVM for an 11 MB payload, far more on a slow TV box). Any
+  mismatch, a missing stamp (generations stored by older runtimes), or a changed installed
+  policy or device scope falls back to complete verification for that start, which then
+  records a new stamp; integrity failures, quarantine and recovery are unchanged. Explicit
+  retry and relaunch from the update controls still verify completely. Stamps are
+  `stamp-<generation>` files beside the selection journal; generation directories stay
+  read-only. `VpkVerifier` gains `verifyRetainedEnvelope` (default: null, meaning complete
+  verification). The rule and its threat model are in V1.md section 7. Takes effect with
+  the next shell APK.
+
 ### Fixed
 
 - Payload classes now load through ART's native class lookup. The payload's Java
@@ -209,6 +224,8 @@ these entries into a dated version section and document its exact upgrade path.
   targets Android API 30+ and uses a standalone shell APK.
 - Apps integrating the new update state can subscribe in a screen's `onStart`
   and close the subscription in `onStop`. See the README example.
+- Fast retained-generation loading needs no app changes; rebuild and distribute the
+  shell APK.
 - Existing complete shells that relied on the separate launcher icon should set
   `controlsLauncher = true` when upgrading. Payload minification remains opt-in;
   validate an actual minified payload with saved app data before publishing it.
